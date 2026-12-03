@@ -224,9 +224,12 @@ u8  bytes[length]   the value's bytes: UTF-8 for a text scalar, codec bytes for 
 It holds the values of every scalar whose composed ScalarDefinition carries `intern` (TEL §20).
 A sealed file SHOULD store each distinct value once, so that two equal values have equal refs and
 an application can compare interned values by comparing refs; an owner adding values to an
-unsealed file MAY append them without looking for an equal one. A reader MUST NOT rely on
-deduplication — two distinct refs MAY hold equal bytes — and MUST compare bytes when equality
-matters.
+unsealed file MAY append them without looking for an equal one. Two values are the same value,
+for this purpose, when their bytes are equal and their scalars name the same `encoding`, or
+both name none: values of scalars with different encodings are stored apart even when their
+bytes coincide, so that what a ref denotes never depends on which slot holds it. A reader MUST
+NOT rely on deduplication — two distinct refs MAY hold equal bytes — and MUST compare bytes
+when equality matters.
 
 Because an interned item may be shared by many slots, it is **never modified or reclaimed in
 place**; a slot whose value changes is pointed at another item, and the old one, if no longer
@@ -842,7 +845,13 @@ procedures, which this specification constrains only through the invariants of �
   gap, and a spilled entry's item becomes garbage. Separators are left as they are — the
   invariants of §9.4 still hold. An owner MAY merge or redistribute underfull pages, and SHOULD
   free a non-root leaf that becomes empty: unlink it from the leaf chain, remove its separator
-  from the parent, and push it onto the free-page list.
+  from the parent, and push it onto the free-page list. A leaf which is its parent's leftmost
+  child has no separator of its own: the child of the parent's first cell becomes the leftmost
+  child, and that cell, with its separator, is removed. A leaf which is its parent's only child
+  is left in place, empty, since a branch has at least one child. The leaf before the freed one
+  in the chain is found from the nearest ancestor which has a child to the left of the path to
+  it: it is the last leaf beneath the child immediately to the left. The leftmost leaf of the
+  tree has none before it.
 - **Bulk load.** Given entries in sorted order, fill leaves left to right, each with as many
   cells as fit, then build each branch level over the one below, using each child's first entry
   (other than the leftmost child's) as its separator, until one page remains. `repack` and
@@ -964,10 +973,11 @@ changed, so an interruption leaves it intact. The procedure, with a **slack fact
 
 1. Compute all layouts and links. Keep a row cursor per table; allocate the root row.
 2. `emit(element, T, r)`: write `r`'s row header, then fill `r`'s slots in slot order, appending
-   items to the variable region (or interning into the string table, first occurrence first) as
-   they are met. For a `CHILDREN(R)` slot with `n > 0` children, **reserve** rows
-   `cursor[R] .. cursor[R] + n` and advance the cursor *before* descending, so that siblings are
-   contiguous whatever the children allocate, and append their child list. An empty repeatable
+   items to the variable region (or interning into the string table, first occurrence first,
+   one item for each distinct pair of encoding and bytes, §5.3) as they are met. For a
+   `CHILDREN(R)` slot with `n > 0` children, **reserve** rows `cursor[R] .. cursor[R] + n` and
+   advance the cursor *before* descending, so that siblings are contiguous whatever the
+   children allocate, and append their child list. An empty repeatable
    member gets the empty ref. For each `RECORD(R)` slot and Struct-variant payload, allocate one
    row. Then recurse into every allocated child row in slot order. What a slot refers to is
    appended before the item that refers to it: for a ref array, the value item of each element,
